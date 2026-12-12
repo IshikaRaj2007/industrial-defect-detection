@@ -1,0 +1,28 @@
+
+# Python virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Dataset files
+datasets/
+*.zip
+*.tar
+*.tar.xz
+
+# Model weights and checkpoints
+models/*.pt
+models/*.pth
+*.ckpt
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# Environment variables and secrets
+.env
+
+# VS Code local settings
+.vscode/
