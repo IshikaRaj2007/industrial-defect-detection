@@ -26,3 +26,7 @@ models/*.pth
 
 # VS Code local settings
 .vscode/
+# Dataset files - do not upload to GitHub
+data/MVTecAD/
+data/raw/
+data/processed/
