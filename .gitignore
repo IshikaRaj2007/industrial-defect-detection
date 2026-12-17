@@ -30,3 +30,23 @@ models/*.pth
 data/MVTecAD/
 data/raw/
 data/processed/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environment
+.venv/
+venv/
+
+# Dataset - do not upload
+data/MVTecAD/
+
+# Generated model files
+*.pt
+*.pth
+*.ckpt
+
+# Generated outputs
+data/processed/
