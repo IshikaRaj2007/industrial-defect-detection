@@ -16,7 +16,7 @@ from tqdm import tqdm
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-CATEGORY = "metal_nut"
+CATEGORY =  "bottle"
 IMAGE_SIZE = 256
 SAMPLE_RATIO = 0.10
 
