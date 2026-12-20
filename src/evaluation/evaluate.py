@@ -32,6 +32,7 @@ GROUND_TRUTH_DIR = (
 
 RESULTS_DIR = PROJECT_ROOT / "experiments"
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -125,6 +126,19 @@ def evaluate():
     all_pixel_labels = []
     all_pixel_scores = []
 
+    # Thresholds for localization evaluation
+    thresholds = [0.3, 0.4, 0.5, 0.6, 0.7]
+
+    # Store pixel-level TP, FP and FN for each threshold
+    threshold_counts = {
+        threshold: {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0
+        }
+        for threshold in thresholds
+    }
+
     csv_rows = []
 
     print(f"\nCategory: {CATEGORY}")
@@ -135,6 +149,7 @@ def evaluate():
         test_samples, start=1
     ):
 
+        # Generate anomaly map and image-level score
         anomaly_map, image_score = detect_anomaly(
             image_path,
             memory_bank
@@ -146,25 +161,68 @@ def evaluate():
             .numpy()
             .squeeze()
         )
-        # Save the raw anomaly map for this test image
+
+        # Save raw anomaly map
         anomaly_map_path = (
-        PROCESSED_DIR /
-        f"{CATEGORY}_{defect_type}_{image_path.stem}_anomaly_map.npy"
+            PROCESSED_DIR
+            / f"{CATEGORY}_{defect_type}_{image_path.stem}_anomaly_map.npy"
         )
 
-        np.save(anomaly_map_path, anomaly_map.astype(np.float32))
-        
+        np.save(
+            anomaly_map_path,
+            anomaly_map.astype(np.float32)
+        )
 
+        # Load ground-truth mask
         ground_truth = load_ground_truth_mask(mask_path)
 
+        # Normalize anomaly map separately for this image
+        minimum = np.min(anomaly_map)
+        maximum = np.max(anomaly_map)
+
+        if maximum - minimum < 1e-8:
+            normalized_map = np.zeros_like(
+                anomaly_map,
+                dtype=np.float32
+            )
+        else:
+            normalized_map = (
+                (anomaly_map - minimum) / (maximum - minimum)
+            )
+
+        # Calculate localization metrics at every threshold
+        gt_mask = ground_truth.astype(bool)
+
+        for threshold in thresholds:
+
+            pred_mask = normalized_map >= threshold
+
+            threshold_counts[threshold]["tp"] += np.logical_and(
+                pred_mask,
+                gt_mask
+            ).sum()
+
+            threshold_counts[threshold]["fp"] += np.logical_and(
+                pred_mask,
+                ~gt_mask
+            ).sum()
+
+            threshold_counts[threshold]["fn"] += np.logical_and(
+                ~pred_mask,
+                gt_mask
+            ).sum()
+
+        # Store image-level results
         image_score = float(image_score)
 
         image_labels.append(label)
         image_scores.append(image_score)
 
+        # Store pixel-level results for AUROC
         all_pixel_labels.append(ground_truth.flatten())
         all_pixel_scores.append(anomaly_map.flatten())
 
+        # Store CSV information
         csv_rows.append({
             "image": image_path.name,
             "defect_type": defect_type,
@@ -210,7 +268,54 @@ def evaluate():
     )
 
     # --------------------------------------------------
-    # 6. Save results
+    # 6. Calculate metrics for each threshold
+    # --------------------------------------------------
+
+    print("\nTHRESHOLD ANALYSIS")
+    print("-" * 55)
+
+    threshold_results = {}
+
+    for threshold in thresholds:
+
+        tp = threshold_counts[threshold]["tp"]
+        fp = threshold_counts[threshold]["fp"]
+        fn = threshold_counts[threshold]["fn"]
+
+        precision = tp / (tp + fp + 1e-8)
+        recall = tp / (tp + fn + 1e-8)
+
+        f1_score = (
+            2 * precision * recall
+            / (precision + recall + 1e-8)
+        )
+
+        threshold_results[threshold] = {
+            "precision": precision,
+            "recall": recall,
+            "f1_score": f1_score
+        }
+
+        print(
+            f"Threshold: {threshold:.1f} | "
+            f"Precision: {precision:.4f} | "
+            f"Recall: {recall:.4f} | "
+            f"F1: {f1_score:.4f}"
+        )
+
+    # --------------------------------------------------
+    # 7. Select best threshold
+    # --------------------------------------------------
+
+    best_threshold = max(
+        threshold_results,
+        key=lambda t: threshold_results[t]["f1_score"]
+    )
+
+    best_metrics = threshold_results[best_threshold]
+
+    # --------------------------------------------------
+    # 8. Save CSV results
     # --------------------------------------------------
 
     csv_path = RESULTS_DIR / f"{CATEGORY}_predictions.csv"
@@ -230,13 +335,25 @@ def evaluate():
         writer.writeheader()
         writer.writerows(csv_rows)
 
-    print("\n" + "=" * 45)
-    print("PATCHCORE EVALUATION RESULTS")
-    print("=" * 45)
+    # --------------------------------------------------
+    # 9. Display final evaluation results
+    # --------------------------------------------------
 
-    print(f"Category       : {CATEGORY}")
-    print(f"Image AUROC    : {image_auroc:.4f}")
-    print(f"Pixel AUROC    : {pixel_auroc:.4f}")
+    print("\n" + "=" * 55)
+    print("PATCHCORE EVALUATION RESULTS")
+    print("=" * 55)
+
+    print(f"Category        : {CATEGORY}")
+    print(f"Image AUROC     : {image_auroc:.4f}")
+    print(f"Pixel AUROC     : {pixel_auroc:.4f}")
+
+    print("\nBEST LOCALIZATION METRICS")
+    print("-" * 55)
+
+    print(f"Best Threshold  : {best_threshold:.1f}")
+    print(f"Precision       : {best_metrics['precision']:.4f}")
+    print(f"Recall          : {best_metrics['recall']:.4f}")
+    print(f"F1 Score        : {best_metrics['f1_score']:.4f}")
 
     print(f"\nPredictions saved to: {csv_path}")
 

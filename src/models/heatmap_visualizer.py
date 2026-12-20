@@ -3,14 +3,13 @@ from pathlib import Path
 
 import numpy as np
 import matplotlib.pyplot as plt
-
 from PIL import Image
 
 from src.models.patchcore import CATEGORY, PROJECT_ROOT
 
 
 # ============================================================
-# 1. DATASET PATHS
+# 1. CONFIGURATION AND DATASET PATHS
 # ============================================================
 
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
@@ -33,117 +32,142 @@ GROUND_TRUTH_DIR = (
 
 IMAGE_SIZE = (256, 256)
 THRESHOLD = 0.5
+IMAGE_EXTENSIONS = ("*.png", "*.jpg", "*.jpeg")
+MAX_EXAMPLES = 3
 
 
 # ============================================================
-# 2. FIND A TEST IMAGE, ITS MASK AND ITS ANOMALY MAP
+# 2. FIND ALL TEST IMAGES
 # ============================================================
 
-def find_test_image():
+def get_test_samples():
 
-    defect_folders = sorted(
-        folder
-        for folder in TEST_DIR.iterdir()
-        if folder.is_dir() and folder.name != "good"
-    )
-
-    if not defect_folders:
+    if not TEST_DIR.exists():
         raise FileNotFoundError(
-            f"No defective test folders found in: {TEST_DIR}"
+            f"Test directory not found: {TEST_DIR}"
         )
 
-    for folder in defect_folders:
+    samples = []
 
-        images = sorted(
-            list(folder.glob("*.png"))
-            + list(folder.glob("*.jpg"))
-            + list(folder.glob("*.jpeg"))
-        )
+    for defect_folder in sorted(TEST_DIR.iterdir()):
 
-        for image_path in images:
+        if not defect_folder.is_dir():
+            continue
 
-            mask_path = (
-                GROUND_TRUTH_DIR
-                / folder.name
-                / f"{image_path.stem}_mask.png"
-            )
+        defect_type = defect_folder.name
 
-            # Expected anomaly map filename
+        image_paths = []
+
+        for extension in IMAGE_EXTENSIONS:
+            image_paths.extend(defect_folder.glob(extension))
+
+        for image_path in sorted(image_paths):
+
+            if defect_type == "good":
+                mask_path = None
+
+            else:
+                mask_path = (
+                    GROUND_TRUTH_DIR
+                    / defect_type
+                    / f"{image_path.stem}_mask.png"
+                )
+
+                if not mask_path.exists():
+                    raise FileNotFoundError(
+                        f"Ground-truth mask missing: {mask_path}"
+                    )
+
             anomaly_map_path = (
                 PROCESSED_DIR
-                / f"{CATEGORY}_{folder.name}_{image_path.stem}_anomaly_map.npy"
+                / f"{CATEGORY}_{defect_type}_{image_path.stem}_anomaly_map.npy"
             )
 
+            if not anomaly_map_path.exists():
+                raise FileNotFoundError(
+                    f"Anomaly map missing: {anomaly_map_path}\n"
+                    "Run the evaluation script for this category first."
+                )
 
-            if mask_path.exists() and anomaly_map_path.exists():
-                return image_path, mask_path, anomaly_map_path
+            samples.append(
+                (
+                    image_path,
+                    mask_path,
+                    anomaly_map_path,
+                    defect_type
+                )
+            )
 
-    raise FileNotFoundError(
-        "\nCould not find a matching test image, ground-truth mask "
-        "and anomaly map.\n"
-        f"Test directory: {TEST_DIR}\n"
-        f"Ground-truth directory: {GROUND_TRUTH_DIR}\n"
-        f"Processed directory: {PROCESSED_DIR}\n"
-        "Check that evaluate.py has generated the anomaly maps."
-    )
+    if not samples:
+        raise RuntimeError(
+            f"No test images found in: {TEST_DIR}"
+        )
+
+    return samples
 
 
 # ============================================================
 # 3. LOAD IMAGE, ANOMALY MAP AND GROUND TRUTH
 # ============================================================
 
-def load_results():
+def load_sample(image_path, mask_path, anomaly_map_path):
 
-    image_path, mask_path, anomaly_map_path = find_test_image()
-
-    # Load original image
     original = Image.open(image_path).convert("RGB")
-    original = original.resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
+
+    original = original.resize(
+        IMAGE_SIZE,
+        Image.Resampling.BILINEAR
+    )
 
     original = np.asarray(original)
 
-    # Load anomaly map
-    anomaly_map = np.load(anomaly_map_path)
-    anomaly_map = np.squeeze(anomaly_map)
+    anomaly_map = np.squeeze(np.load(anomaly_map_path))
 
     if anomaly_map.ndim != 2:
         raise ValueError(
-            f"Expected a 2D anomaly map, got shape {anomaly_map.shape}"
+            f"Expected a 2D anomaly map for {image_path.name}, "
+            f"got {anomaly_map.shape}"
         )
 
     anomaly_map = np.nan_to_num(
-        anomaly_map,
+        anomaly_map.astype(np.float32),
         nan=0.0,
         posinf=0.0,
         neginf=0.0
     )
 
-    # Resize anomaly map
-    anomaly_map_image = Image.fromarray(
-        anomaly_map.astype(np.float32)
-    )
+    anomaly_map_image = Image.fromarray(anomaly_map)
 
     anomaly_map_image = anomaly_map_image.resize(
         IMAGE_SIZE,
         Image.Resampling.BILINEAR
     )
 
-    anomaly_map = np.asarray(anomaly_map_image)
-
-    # Load ground-truth mask
-    ground_truth = Image.open(mask_path).convert("L")
-
-    ground_truth = ground_truth.resize(
-        IMAGE_SIZE,
-        Image.Resampling.NEAREST
+    anomaly_map = np.asarray(
+        anomaly_map_image,
+        dtype=np.float32
     )
 
-    ground_truth = np.asarray(ground_truth)
+    if mask_path is None:
 
-    # Convert mask to binary values: 0 = normal, 1 = defect
-    ground_truth = (ground_truth > 0).astype(bool)
+        # Normal images have no defect pixels.
+        ground_truth = np.zeros(
+            (IMAGE_SIZE[1], IMAGE_SIZE[0]),
+            dtype=bool
+        )
 
-    return original, anomaly_map, ground_truth, image_path
+    else:
+
+        mask = Image.open(mask_path).convert("L")
+
+        mask = mask.resize(
+            IMAGE_SIZE,
+            Image.Resampling.NEAREST
+        )
+
+        ground_truth = np.asarray(mask) > 0
+
+    return original, anomaly_map, ground_truth
 
 
 # ============================================================
@@ -152,161 +176,233 @@ def load_results():
 
 def normalize_heatmap(anomaly_map):
 
-    minimum = np.min(anomaly_map)
-    maximum = np.max(anomaly_map)
+    minimum = float(np.min(anomaly_map))
+    maximum = float(np.max(anomaly_map))
 
     if maximum - minimum < 1e-8:
-        return np.zeros_like(anomaly_map, dtype=np.float32)
 
-    heatmap = (anomaly_map - minimum) / (maximum - minimum)
-
-    return heatmap.astype(np.float32)
-
-
-# ============================================================
-# 5. CREATE CONFUSION MAP AND CALCULATE METRICS
-# ============================================================
-
-def calculate_localization_metrics(heatmap, ground_truth):
-
-    # Convert anomaly heatmap into predicted binary mask
-    pred_mask = heatmap >= THRESHOLD
-
-    gt_mask = ground_truth.astype(bool)
-
-    # Ensure dimensions match
-    if pred_mask.shape != gt_mask.shape:
-        raise ValueError(
-            f"Mask dimensions do not match: "
-            f"prediction={pred_mask.shape}, ground truth={gt_mask.shape}"
+        return np.zeros_like(
+            anomaly_map,
+            dtype=np.float32
         )
 
-    # Calculate confusion regions
-    TP = np.logical_and(pred_mask, gt_mask)
-    FP = np.logical_and(pred_mask, ~gt_mask)
-    FN = np.logical_and(~pred_mask, gt_mask)
-    TN = np.logical_and(~pred_mask, ~gt_mask)
+    return (
+        (anomaly_map - minimum) / (maximum - minimum)
+    ).astype(np.float32)
 
-    # Create RGB confusion map
-    confusion_map = np.zeros(
-        (*gt_mask.shape, 3),
-        dtype=np.uint8
-    )
 
-    confusion_map[TN] = [0, 0, 0]        # True Negative: Black
-    confusion_map[FP] = [255, 0, 0]      # False Positive: Red
-    confusion_map[FN] = [0, 0, 255]      # False Negative: Blue
-    confusion_map[TP] = [0, 255, 0]      # True Positive: Green
+# ============================================================
+# 5. DATASET-WIDE LOCALIZATION METRICS
+# ============================================================
 
-    # Calculate metrics
-    tp = np.sum(TP)
-    fp = np.sum(FP)
-    fn = np.sum(FN)
-    tn = np.sum(TN)
+def calculate_dataset_metrics(samples):
 
-    precision = tp / (tp + fp + 1e-8)
-    recall = tp / (tp + fn + 1e-8)
+    total_tp = 0
+    total_fp = 0
+    total_fn = 0
+    total_tn = 0
 
-    f1 = (
+    for index, (
+        image_path,
+        mask_path,
+        anomaly_map_path,
+        defect_type
+    ) in enumerate(samples, start=1):
+
+        _, anomaly_map, ground_truth = load_sample(
+            image_path,
+            mask_path,
+            anomaly_map_path
+        )
+
+        heatmap = normalize_heatmap(anomaly_map)
+
+        predicted_mask = heatmap >= THRESHOLD
+
+        total_tp += int(
+            np.logical_and(
+                predicted_mask,
+                ground_truth
+            ).sum()
+        )
+
+        total_fp += int(
+            np.logical_and(
+                predicted_mask,
+                ~ground_truth
+            ).sum()
+        )
+
+        total_fn += int(
+            np.logical_and(
+                ~predicted_mask,
+                ground_truth
+            ).sum()
+        )
+
+        total_tn += int(
+            np.logical_and(
+                ~predicted_mask,
+                ~ground_truth
+            ).sum()
+        )
+
+        print(
+            f"\rEvaluating {index}/{len(samples)}: "
+            f"{defect_type}/{image_path.name}",
+            end="",
+            flush=True
+        )
+
+    print()
+
+    precision = total_tp / (total_tp + total_fp + 1e-8)
+
+    recall = total_tp / (total_tp + total_fn + 1e-8)
+
+    f1_score = (
         2 * precision * recall
         / (precision + recall + 1e-8)
     )
 
-    return confusion_map, precision, recall, f1, tp, fp, fn, tn
+    return {
+        "tp": total_tp,
+        "fp": total_fp,
+        "fn": total_fn,
+        "tn": total_tn,
+        "precision": precision,
+        "recall": recall,
+        "f1_score": f1_score
+    }
 
 
 # ============================================================
-# 6. DISPLAY ALL VISUALIZATIONS
+# 6. SAVE COMPARISON VISUALIZATION
 # ============================================================
 
-def visualize():
+def save_comparison_montage(samples):
 
-    print("\nLoading test image and anomaly map...")
+    defective_samples = [
+        sample
+        for sample in samples
+        if sample[3] != "good"
+    ]
 
-    original, anomaly_map, ground_truth, image_path = load_results()
+    if not defective_samples:
+        raise RuntimeError(
+            f"No defective test images found for {CATEGORY}."
+        )
 
-    # Normalize heatmap
-    heatmap = normalize_heatmap(anomaly_map)
+    examples = defective_samples[:MAX_EXAMPLES]
 
-    # Calculate localization metrics
-    (
-        confusion_map,
-        precision,
-        recall,
-        f1,
-        tp,
-        fp,
-        fn,
-        tn
-    ) = calculate_localization_metrics(heatmap, ground_truth)
-
-    # Create figure with five panels
     fig, axes = plt.subplots(
-        1,
+        len(examples),
         5,
-        figsize=(22, 5)
+        figsize=(20, 4.5 * len(examples)),
+        squeeze=False
     )
 
-    # Panel 1: Original image
-    axes[0].imshow(original)
-    axes[0].set_title("Original Image")
+    for row, (
+        image_path,
+        mask_path,
+        anomaly_map_path,
+        defect_type
+    ) in enumerate(examples):
 
-    # Panel 2: Anomaly heatmap
-    axes[1].imshow(
-        heatmap,
-        cmap="jet",
-        vmin=0,
-        vmax=1
-    )
-    axes[1].set_title("Anomaly Heatmap")
+        original, anomaly_map, ground_truth = load_sample(
+            image_path,
+            mask_path,
+            anomaly_map_path
+        )
 
-    # Panel 3: Overlay
-    axes[2].imshow(original)
+        heatmap = normalize_heatmap(anomaly_map)
 
-    axes[2].imshow(
-        heatmap,
-        cmap="jet",
-        alpha=0.45,
-        vmin=0,
-        vmax=1
-    )
+        predicted_mask = heatmap >= THRESHOLD
 
-    axes[2].set_title("Anomaly Overlay")
+        tp = np.logical_and(
+            predicted_mask,
+            ground_truth
+        )
 
-    # Panel 4: Ground truth
-    axes[3].imshow(
-        ground_truth,
-        cmap="gray",
-        vmin=0,
-        vmax=1
-    )
+        fp = np.logical_and(
+            predicted_mask,
+            ~ground_truth
+        )
 
-    axes[3].set_title("Ground Truth Mask")
+        fn = np.logical_and(
+            ~predicted_mask,
+            ground_truth
+        )
 
-    # Panel 5: Prediction vs Ground Truth
-    axes[4].imshow(confusion_map)
+        tn = np.logical_and(
+            ~predicted_mask,
+            ~ground_truth
+        )
 
-    axes[4].set_title(
-        f"Localization Analysis\nF1: {f1:.3f}"
-    )
+        confusion_map = np.zeros(
+            (*ground_truth.shape, 3),
+            dtype=np.uint8
+        )
 
-    # Hide axis ticks
-    for ax in axes:
-        ax.axis("off")
+        confusion_map[tn] = [0, 0, 0]
+        confusion_map[fp] = [255, 0, 0]
+        confusion_map[fn] = [0, 0, 255]
+        confusion_map[tp] = [0, 255, 0]
 
-    # Main title
+        axes[row, 0].imshow(original)
+        axes[row, 0].set_title(
+            f"Original: {image_path.name}"
+        )
+
+        axes[row, 1].imshow(
+            heatmap,
+            cmap="jet",
+            vmin=0,
+            vmax=1
+        )
+        axes[row, 1].set_title("Anomaly Heatmap")
+
+        axes[row, 2].imshow(original)
+
+        axes[row, 2].imshow(
+            heatmap,
+            cmap="jet",
+            alpha=0.45,
+            vmin=0,
+            vmax=1
+        )
+
+        axes[row, 2].set_title("Anomaly Overlay")
+
+        axes[row, 3].imshow(
+            ground_truth,
+            cmap="gray",
+            vmin=0,
+            vmax=1
+        )
+
+        axes[row, 3].set_title("Ground Truth Mask")
+
+        axes[row, 4].imshow(confusion_map)
+        axes[row, 4].set_title("Confusion Map")
+
+        for axis in axes[row]:
+            axis.axis("off")
+
     fig.suptitle(
-        f"PatchCore Defect Detection - {CATEGORY}\n"
-        f"Test Image: {image_path.name}",
-        fontsize=15
+        f"PatchCore Dataset Visualization - {CATEGORY}\n"
+        f"Representative defective samples | "
+        f"Threshold: {THRESHOLD}",
+        fontsize=16
     )
 
-    plt.tight_layout()
+    plt.tight_layout(
+        rect=(0, 0, 1, 0.94)
+    )
 
-    # Save visualization
     output_path = (
         PROCESSED_DIR
-        / f"{CATEGORY}_comparison.png"
+        / f"{CATEGORY}_dataset_comparison.png"
     )
 
     fig.savefig(
@@ -315,21 +411,77 @@ def visualize():
         bbox_inches="tight"
     )
 
-    print("\nVisualization saved at:", output_path)
-    print("Test image:", image_path.name)
+    plt.close(fig)
 
-    # Print metrics
-    print("\n========== DEFECT LOCALIZATION METRICS ==========")
-    print(f"Threshold : {THRESHOLD}")
-    print(f"Precision : {precision:.4f}")
-    print(f"Recall    : {recall:.4f}")
-    print(f"F1 Score  : {f1:.4f}")
+    print(
+        f"\nComparison montage saved to: {output_path}"
+    )
 
-    print("\n========== CONFUSION REGIONS ==========")
-    print(f"True Positives  : {tp}")
-    print(f"False Positives : {fp}")
-    print(f"False Negatives : {fn}")
-    print(f"True Negatives  : {tn}")
+
+# ============================================================
+# 7. MAIN VISUALIZATION FUNCTION
+# ============================================================
+
+def visualize():
+
+    print("\n" + "=" * 60)
+
+    print(
+        f"PATCHCORE DATASET-WIDE VISUALIZATION: {CATEGORY}"
+    )
+
+    print("=" * 60)
+
+    print("\nFinding test images and saved anomaly maps...")
+
+    samples = get_test_samples()
+
+    normal_count = sum(
+        sample[3] == "good"
+        for sample in samples
+    )
+
+    defective_count = len(samples) - normal_count
+
+    print(f"Total test images : {len(samples)}")
+    print(f"Normal images     : {normal_count}")
+    print(f"Defective images  : {defective_count}")
+
+    print("\nCalculating dataset-wide localization metrics...")
+
+    metrics = calculate_dataset_metrics(samples)
+
+    print("\n" + "=" * 60)
+
+    print("DATASET-WIDE LOCALIZATION RESULTS")
+
+    print("=" * 60)
+
+    print(f"Category  : {CATEGORY}")
+    print(f"Threshold : {THRESHOLD:.2f}")
+
+    print(
+        f"Precision : {metrics['precision']:.4f}"
+    )
+
+    print(
+        f"Recall    : {metrics['recall']:.4f}"
+    )
+
+    print(
+        f"F1 Score  : {metrics['f1_score']:.4f}"
+    )
+
+    print("\n" + "=" * 60)
+
+    print("AGGREGATED PIXEL COUNTS")
+
+    print("=" * 60)
+
+    print(f"True Positives  : {metrics['tp']}")
+    print(f"False Positives : {metrics['fp']}")
+    print(f"False Negatives : {metrics['fn']}")
+    print(f"True Negatives  : {metrics['tn']}")
 
     print("\nColor legend:")
     print("Green  = Correctly detected defect")
@@ -337,14 +489,10 @@ def visualize():
     print("Blue   = Missed defect")
     print("Black  = Correctly predicted normal region")
 
-    plt.show()
+    save_comparison_montage(samples)
 
-    plt.close(fig)
+    print("\nVisualization completed successfully!")
 
-
-# ============================================================
-# 7. RUN PROGRAM
-# ============================================================
 
 if __name__ == "__main__":
     visualize()
