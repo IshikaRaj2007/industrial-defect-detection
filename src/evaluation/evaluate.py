@@ -32,6 +32,8 @@ GROUND_TRUTH_DIR = (
 
 RESULTS_DIR = PROJECT_ROOT / "experiments"
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
+PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # --------------------------------------------------
@@ -144,6 +146,14 @@ def evaluate():
             .numpy()
             .squeeze()
         )
+        # Save the raw anomaly map for this test image
+        anomaly_map_path = (
+        PROCESSED_DIR /
+        f"{CATEGORY}_{defect_type}_{image_path.stem}_anomaly_map.npy"
+        )
+
+        np.save(anomaly_map_path, anomaly_map.astype(np.float32))
+        
 
         ground_truth = load_ground_truth_mask(mask_path)
 
