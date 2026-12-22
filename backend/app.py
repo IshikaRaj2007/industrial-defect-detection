@@ -2,6 +2,7 @@
 from pathlib import Path
 import base64
 import io
+import json
 import tempfile
 from functools import lru_cache
 
@@ -22,6 +23,7 @@ from src.models.anomaly_detector import detect_anomaly
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
+RESULTS_DIR = PROJECT_ROOT / "experiments"
 
 CATEGORIES = ["bottle", "metal_nut", "tile"]
 
@@ -138,6 +140,43 @@ def get_categories():
 
     return {
         "categories": CATEGORIES
+    }
+# -----------------------------------------
+# Analytics endpoint
+# -----------------------------------------
+
+@app.get("/analytics")
+def get_analytics():
+
+    analytics_data = {}
+
+    for category in CATEGORIES:
+
+        metrics_path = (
+            RESULTS_DIR / f"{category}_metrics.json"
+        )
+
+        if not metrics_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Evaluation metrics not found for {category}"
+            )
+
+        try:
+            with open(metrics_path, "r") as file:
+                metrics = json.load(file)
+
+        except (json.JSONDecodeError, OSError):
+            raise HTTPException(
+                status_code=500,
+                detail=f"Could not read evaluation metrics for {category}"
+            )
+
+        analytics_data[category] = metrics
+
+    return {
+        "success": True,
+        "categories": analytics_data
     }
 
 

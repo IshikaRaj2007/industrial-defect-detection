@@ -1,6 +1,7 @@
 
 from pathlib import Path
 import csv
+import json
 
 import numpy as np
 from PIL import Image
@@ -313,6 +314,47 @@ def evaluate():
     )
 
     best_metrics = threshold_results[best_threshold]
+        # --------------------------------------------------
+    # Save complete evaluation metrics as JSON
+    # --------------------------------------------------
+
+    normal_count = int((image_labels == 0).sum())
+    defective_count = int((image_labels == 1).sum())
+
+    metrics_data = {
+        "category": CATEGORY,
+        "total_images": int(len(image_labels)),
+        "normal_images": normal_count,
+        "defective_images": defective_count,
+
+        "image_auroc": float(image_auroc),
+        "pixel_auroc": float(pixel_auroc),
+
+        "localization_metrics": {
+            "normalization": "Per-image min-max normalization",
+            "threshold_results": {
+                str(threshold): {
+                    "precision": float(values["precision"]),
+                    "recall": float(values["recall"]),
+                    "f1_score": float(values["f1_score"])
+                }
+                for threshold, values in threshold_results.items()
+            },
+            "best_threshold": float(best_threshold),
+            "best_metrics": {
+                "precision": float(best_metrics["precision"]),
+                "recall": float(best_metrics["recall"]),
+                "f1_score": float(best_metrics["f1_score"])
+            }
+        }
+    }
+
+    metrics_path = RESULTS_DIR / f"{CATEGORY}_metrics.json"
+
+    with open(metrics_path, "w") as file:
+        json.dump(metrics_data, file, indent=4)
+
+    print(f"\nEvaluation metrics saved to: {metrics_path}")
 
     # --------------------------------------------------
     # 8. Save CSV results
