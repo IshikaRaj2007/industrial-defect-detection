@@ -29,6 +29,13 @@ CATEGORIES = ["bottle", "metal_nut", "tile"]
 
 IMAGE_SIZE = 256
 
+# Category-specific image classification thresholds
+CLASSIFICATION_THRESHOLDS = {
+    "bottle": 30.6609,
+    "metal_nut": 35.0062,
+    "tile": 29.5206
+}
+
 app = FastAPI(
     title="Industrial Defect Detection API",
     description="PatchCore-based industrial anomaly detection",
@@ -141,8 +148,10 @@ def get_categories():
     return {
         "categories": CATEGORIES
     }
+
+
 # -----------------------------------------
-# Analytics endpoint
+# 5. Analytics endpoint
 # -----------------------------------------
 
 @app.get("/analytics")
@@ -181,7 +190,7 @@ def get_analytics():
 
 
 # -----------------------------------------
-# 5. Image prediction endpoint
+# 6. Image prediction endpoint
 # -----------------------------------------
 
 @app.post("/predict")
@@ -223,6 +232,7 @@ async def predict(
     try:
         image = Image.open(io.BytesIO(contents))
         image.verify()
+
     except Exception:
         raise HTTPException(
             status_code=400,
@@ -261,6 +271,7 @@ async def predict(
                 temp_path,
                 memory_bank
             )
+
         finally:
             temp_path.unlink(missing_ok=True)
 
@@ -273,10 +284,26 @@ async def predict(
 
         heatmap = create_heatmap_base64(anomaly_map)
 
+        # -----------------------------------------
+        # 7. Image-level classification
+        # -----------------------------------------
+
+        anomaly_score = float(image_score)
+
+        threshold = CLASSIFICATION_THRESHOLDS[category]
+
+        classification = (
+            "DEFECTIVE"
+            if anomaly_score >= threshold
+            else "NORMAL"
+        )
+
         return {
             "success": True,
             "category": category,
-            "anomaly_score": float(image_score),
+            "anomaly_score": anomaly_score,
+            "classification": classification,
+            "threshold": threshold,
             "heatmap": heatmap,
             "image_size": IMAGE_SIZE,
             "message": "Analysis completed successfully."

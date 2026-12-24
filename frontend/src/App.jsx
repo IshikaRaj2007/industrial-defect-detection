@@ -1027,38 +1027,79 @@ export default function App() {
                     </div>
                   </div>
 
-                  {result ? (
-                    <div className="mt-5 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.06] p-4">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold text-white">
-                          Inspection completed
-                        </span>
+{result ? (
+  <div className="mt-5 space-y-4">
 
-                        <CheckCircle2
-                          className="text-emerald-400"
-                          size={20}
-                        />
-                      </div>
+    {/* CLASSIFICATION RESULT */}
+    <div
+      className={`rounded-xl border p-5 ${
+        result.classification === "DEFECTIVE"
+          ? "border-red-400/30 bg-red-400/[0.08]"
+          : "border-emerald-400/30 bg-emerald-400/[0.08]"
+      }`}
+    >
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-semibold text-white">
+          Inspection completed
+        </span>
 
-                      <p className="mt-3 text-xs text-slate-400">
-                        Anomaly score
-                      </p>
+        <CheckCircle2
+          className={
+            result.classification === "DEFECTIVE"
+              ? "text-red-400"
+              : "text-emerald-400"
+          }
+          size={22}
+        />
+      </div>
 
-                      <p className="mt-1 text-2xl font-bold text-cyan-300">
-                        {Number(result.anomaly_score).toFixed(4)}
-                      </p>
+      <p
+        className={`mt-4 text-3xl font-bold ${
+          result.classification === "DEFECTIVE"
+            ? "text-red-400"
+            : "text-emerald-400"
+        }`}
+      >
+        {result.classification}
+      </p>
 
-                      <p className="mt-2 text-xs text-slate-400">
-                        {result.message ||
-                          "Analysis completed successfully."}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="mt-5 rounded-xl border border-white/[0.06] bg-white/[0.025] p-4 text-center text-xs text-slate-500">
-                      Upload an image and run an inspection to view the
-                      analysis.
-                    </div>
-                  )}
+      <p className="mt-1 text-xs text-slate-400">
+        AI classification result
+      </p>
+    </div>
+
+    {/* ANOMALY SCORE */}
+    <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/[0.06] p-4">
+      <p className="text-xs text-slate-400">
+        Anomaly score
+      </p>
+
+      <p className="mt-1 text-2xl font-bold text-cyan-300">
+        {Number(result.anomaly_score).toFixed(4)}
+      </p>
+
+      <div className="mt-3 flex justify-between text-xs text-slate-400">
+        <span>Decision threshold</span>
+        <span className="font-semibold text-white">
+          {Number(result.threshold).toFixed(4)}
+        </span>
+      </div>
+
+      <p className="mt-3 text-xs text-slate-400">
+        {result.message || "Analysis completed successfully."}
+      </p>
+    </div>
+
+  </div>
+) : (
+  <div className="mt-5 rounded-xl border border-white/[0.06] bg-white/[0.025] p-4 text-center text-xs text-slate-500">
+    Upload an image and run an inspection to view the
+    analysis.
+  </div>
+)}
+
+
+
                 </div>
               </section>
 
