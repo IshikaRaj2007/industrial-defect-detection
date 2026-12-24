@@ -50,3 +50,9 @@ data/MVTecAD/
 
 # Generated outputs
 data/processed/
+# Allow only PatchCore memory banks for deployment
+!data/processed/
+data/processed/*
+!data/processed/bottle_memory_bank.pt
+!data/processed/metal_nut_memory_bank.pt
+!data/processed/tile_memory_bank.pt
